@@ -88,11 +88,9 @@ nav{display:none}
 
 <script>
 /* ====== CONFIGURAÇÃO ======
-   1) Troque pelo SEU e-mail. Na primeira vez que alguém enviar, o FormSubmit manda um e-mail
-      de ativação para este endereço: clique no link e pronto.
-   2) A página precisa estar hospedada (não funciona abrindo o arquivo direto no computador). */
-const EMAIL_DESTINO = "hericamaiade.araujo@gmail.com";
-const LIMITE_ANEXOS_MB = 16;
+   O e-mail de destino fica no Code.gs, publicado no Google Apps Script. */
+const URL_SCRIPT = "https://script.google.com/macros/s/AKfycbxnXp1Ev-0xTpKjuRvZKx-mqEeqwFMLOyGGjI3Hz_SCQ3Tcnr8dJOdyZ8blSUrrEwbp/exec";
+const LIMITE_ANEXOS_MB = 15;
 const STORE = "briefing_digital_impresso_v1";
 
 /* ====== PERGUNTAS ====== */
@@ -185,7 +183,7 @@ function asText(){return collect().map(g=>`== ${g.t.toUpperCase()} ==\n`+g.items
 
 /* ====== PDF ====== */
 function makePDF(){
-  const d=new window.jspdf.jsPDF({unit:"mm",format:"a4"}),M=18,W=210,mw=W-2*M;let y=M;
+  const d=new window.jspdf.jsPDF({unit:"mm",format:"a4",compress:true}),M=18,W=210,mw=W-2*M;let y=M;
   const line=(txt,size,bold,color,lh)=>{d.setFont("times",bold?"bold":"normal");d.setFontSize(size);d.setTextColor(...color);
     d.splitTextToSize(String(txt),mw).forEach(l=>{if(y+lh>285){d.addPage();y=M}d.text(l,M,y);y+=lh})};
   line("Briefing Projetos Digitais & Impressos",22,1,[59,34,13],9);
@@ -239,16 +237,12 @@ async function send(){
   const fileList=collect().flatMap(g=>g.items).filter(x=>x.q.type==="file").flatMap(x=>(FILES[x.q.id]||[]).map(f=>({q:x.q,f})));
   const total=fileList.reduce((s,x)=>s+x.f.size,0);
   if(total>LIMITE_ANEXOS_MB*1048576){box.innerHTML=`<div class="msg">Os anexos somam ${(total/1048576).toFixed(1)} MB e o limite é ${LIMITE_ANEXOS_MB} MB. Remova ou compacte alguns arquivos (.zip) e tente de novo. Suas respostas continuam salvas.</div>`;return}
-  if(EMAIL_DESTINO.startsWith("SEU-EMAIL")){box.innerHTML=`<div class="msg">Envio ainda não configurado: edite EMAIL_DESTINO no código da página.</div>`;return}
+  if(!URL_SCRIPT.startsWith("https://")){box.innerHTML=`<div class="msg">Envio ainda não configurado: cole o endereço do script em URL_SCRIPT, no código da página.</div>`;return}
   const fd=new FormData(),pad=n=>String(n).padStart(2,"0");
   btn.disabled=true;btn.textContent="Enviando…";
+  box.innerHTML=`<div class="msg" role="status">Enviando seu briefing. Não feche esta página.</div>`;
+  await new Promise(r=>setTimeout(r,50));
   const slug=(A.q01||"cliente").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9]+/g,"-").replace(/^-|-$/g,"").toLowerCase()||"cliente";
-  fd.append("_subject","Novo briefing digital e impresso: "+(A.q01||"cliente"));
-  fd.append("_template","table");fd.append("_captcha","false");
-  if(A.q04)fd.append("_replyto",A.q04);
-  fd.append("_honey","");
-  fd.append("Cliente",A.q01||"");fd.append("E-mail",A.q04||"");fd.append("WhatsApp",A.q05||"");
-  fd.append("Resumo","Respostas completas no PDF anexo.");
   const nomes=[];
   try{fd.append("briefing_pdf",new File([makePDF().output("blob")],"briefing-"+slug+".pdf",{type:"application/pdf"}))}
   catch(e){fd.append("Aviso","Não foi possível gerar o PDF; respostas abaixo.");collect().forEach(g=>g.items.forEach(x=>{if(x.q.type!=="file")fd.append(`${pad(x.q.n)}. ${x.q.label}`,x.v||"(não respondido)")}))}
@@ -257,40 +251,32 @@ async function send(){
   if(fileList.length){
     if(window.JSZip){
       const z=new JSZip();fileList.forEach(x=>z.file(fname(x),x.f));
-      const blob=await z.generateAsync({type:"blob",compression:"STORE"});
+      const blob=await z.generateAsync({type:"blob",compression:"DEFLATE",compressionOptions:{level:3}});
       fd.append("imagens_zip",new File([blob],"imagens-"+slug+".zip",{type:"application/zip"}));
     }else fileList.forEach((x,i)=>{const n=fname(x);fd.append("anexo_"+(i+1),new File([x.f],n,{type:x.f.type}))});
   }
   fd.append("Arquivos enviados",nomes.join("; ")||"(nenhum)");
-  fd.append("Enviado em",new Date().toLocaleString("pt-BR"));
-  const fr=document.createElement("iframe");fr.name="envio_frame";fr.style.display="none";document.body.appendChild(fr);
-  const form=document.createElement("form");form.method="POST";form.enctype="multipart/form-data";form.style.display="none";form.target="envio_frame";
-  form.action="https://formsubmit.co/"+encodeURIComponent(EMAIL_DESTINO);
-  for(const [k,v] of fd.entries()){
-    const i=document.createElement("input");i.name=k;
-    if(v instanceof File){i.type="file";const dt=new DataTransfer();dt.items.add(v);i.files=dt.files}
-    else{i.type="hidden";i.value=v}
-    form.appendChild(i);
-  }
-  document.body.appendChild(form);
-  const fim=ok=>{clearTimeout(tm);fr.onload=null;form.remove();fr.remove();
-    if(ok){done=asText();try{localStorage.removeItem(STORE)}catch(e){}
-      F.querySelectorAll(".panel").forEach(p=>p.hidden=p.dataset.s!=="done");
-      $("#rail").innerHTML="";$("#top").innerHTML="";window.scrollTo({top:0})}
-    else box.innerHTML=`<div class="msg">Não foi possível confirmar o envio. Suas respostas continuam salvas nesta página: confira a conexão e tente novamente.</div>`;
-    btn.disabled=false;btn.textContent="Enviar briefing"};
-  const tm=setTimeout(()=>fim(false),120000);
-  form.submit();
-  fr.onload=()=>fim(true);
-  return;
+  const b64=f=>new Promise((ok,erro)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(",")[1]||"");r.onerror=erro;r.readAsDataURL(f)});
+  let ok=false;
+  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),120000);
+  try{
+    const anexos=[];
+    for(const [,v] of fd.entries())if(v instanceof File)anexos.push({nome:v.name,tipo:v.type,dados:await b64(v)});
+    /* Sem cabeçalhos extras: o corpo vai como texto, o que o Apps Script aceita de outro site. */
+    const r=await fetch(URL_SCRIPT,{method:"POST",signal:ctl.signal,body:JSON.stringify({
+      assunto:"Novo briefing digital e impresso: "+(A.q01||"cliente"),responderPara:A.q04||"",
+      texto:asText()+"\n\nArquivos enviados: "+(nomes.join("; ")||"(nenhum)"),anexos})});
+    ok=(await r.json()).ok===true;
+  }catch(e){console.error(e)}
+  clearTimeout(tm);
+  if(ok){box.innerHTML="";done=asText();try{localStorage.removeItem(STORE)}catch(e){}
+    F.querySelectorAll(".panel").forEach(p=>p.hidden=p.dataset.s!=="done");
+    $("#rail").innerHTML="";$("#top").innerHTML="";window.scrollTo({top:0})}
+  else box.innerHTML=`<div class="msg">Não foi possível confirmar o envio. Suas respostas continuam salvas: confira a conexão e tente novamente.</div>`;
   btn.disabled=false;btn.textContent="Enviar briefing";
 }
 
-if(/[?&]enviado=1/.test(location.search)){
-  doneMode=true;done=asText();try{localStorage.removeItem(STORE)}catch(e){}
-  history.replaceState(null,"",location.pathname);
-  F.querySelectorAll(".panel").forEach(p=>p.hidden=p.dataset.s!=="done");
-}else show(Math.min(cur,STEPS.length));
+show(Math.min(cur,STEPS.length));
 </script>
 </body>
 </html>
